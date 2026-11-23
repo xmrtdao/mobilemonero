@@ -462,6 +462,10 @@ const SERVICE_DEFS = [
     cmd: 'C:\\Users\\PureTrek\\AppData\\Local\\Programs\\Ollama\\ollama.exe',
     args: ['serve'],
     cwd: ROOT,
+    // Unload models 5 minutes after last use instead of Ollama's default
+    // linger. On this 5.9GB box a loaded model held ~1.8GB and idled there
+    // (observed 2026-11-23); 5m keeps the fallback warm without the spike.
+    env: { OLLAMA_KEEP_ALIVE: '5m' },
     healthUrl: 'http://127.0.0.1:11434/api/tags',
     tcpPort: 11434,
     startupGraceMs: 60000,
