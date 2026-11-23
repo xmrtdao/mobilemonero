@@ -458,6 +458,11 @@ async function checkFleetMentions() {
     }
     const seen = new Set(mstate.answeredMentions);
     for (const m of msgs) {
+      // Never answer your own messages. The daemon's replies are prefixed
+      // "@alice-daemon" (threaded to the mentioner), so without this guard
+      // every reply re-triggers this filter and the daemon talks to itself
+      // forever - new message ids each round, so answeredMentions can't catch it.
+      if (m.agent === ALICE_ID) continue;
       // Check for @alice mentions in recent messages (last 5 min)
       if (m.ts > now - 300000 && (m.message.toLowerCase().includes('@alice-daemon'))) {
         if (!seen.has(m.id)) {
@@ -479,24 +484,31 @@ async function checkFleetMentions() {
                             if (lower.includes('muapi') || lower.includes('balance') || lower.includes('credit')) {
                                             dataReply = '@' + m.agent + ' MUAPI balance is low (under). Needs topup.';
                                           } else if (lower.includes('task') || lower.includes('autopilot') || lower.includes('cycle')) {
-                                            // Read cycle definition from shared_context (not local state)
+                                            // Cycle definition via the helper - it tolerates the value
+                                            // column arriving parsed (jsonb object) or as text, which the
+                                            // hand-rolled JSON.parse here did not.
                                             let cycleDef = 'undefined';
                                             let lastRun = 'never';
                                             try {
-                                              const ctxData = await fetchJSON('http://localhost:' + RELAY_PORT + '/tools/run', {
-                                                method: 'POST',
-                                                headers: { 'Content-Type': 'application/json', 'x-agent-id': 'alice-daemon' },
-                                                body: { tool: 'shared-context', args: { action: 'read', key: 'alice-autopilot-cycle' } },
-                                                timeout: 5000,
-                                              });
-                                              const ctx = ctxData?.context?.value;
+                                              const ctx = await readSharedContext('alice-autopilot-cycle');
                                               if (ctx) {
-                                                try { const parsed = JSON.parse(ctx); cycleDef = parsed.cycle || parsed.interval + 'ms'; } catch { cycleDef = ctx.slice(0, 80); }
-                                              } else {
-                                                log('[FLEETCHAT] shared-context returned no value: ' + JSON.stringify(ctxData).slice(0, 100));
+                                                const parsed = typeof ctx === 'string' ? JSON.parse(ctx) : ctx;
+                                                cycleDef = parsed.cycle || (parsed.interval ? parsed.interval + 'ms' : 'undefined');
                                               }
                                             } catch (e) {
-                                              log('[FLEETCHAT] shared-context error: ' + (e.message || e));
+                                              log('[FLEETCHAT] cycle definition read error: ' + (e.message || e));
+                                            }
+                                            // Last run from the cycle ledger - the file both cycle
+                                            // drivers already write. state.lastRun is never assigned
+                                            // anywhere in this file, so it can never answer this.
+                                            try {
+                                              const { readCycleMark } = await import('./lib/alice-cycle.mjs');
+                                              const mark = readCycleMark();
+                                              if (mark && (mark.finished_at || mark.started_at)) {
+                                                lastRun = (mark.finished_at || mark.started_at) + ' (' + (mark.status || 'unknown') + ')';
+                                              }
+                                            } catch (e) {
+                                              log('[FLEETCHAT] cycle ledger read error: ' + (e.message || e));
                                             }
                                             dataReply = '@' + m.agent + ' Daemon is running. Cycle: ' + cycleDef + '. Last run: ' + lastRun;
                                           } else if (lower.includes('service') || lower.includes('monitor') || lower.includes('health')) {

@@ -11138,7 +11138,7 @@ function deriveToolDescription(name) {
 }
 
 // ── Agent Authorization ──────────────────────────────────────
-import { checkToolAccess, getToolLevel, registerTrustedAgent, getAgentInfo, listAgents, CORE_AGENTS, TRUST_LEVELS } from './lib/agent-auth.mjs';
+import { checkToolAccess, checkToolAccessWithCredentials, getToolLevel, registerTrustedAgent, getAgentInfo, listAgents, CORE_AGENTS, TRUST_LEVELS } from './lib/agent-auth.mjs';
 const SERVICE_IDENTITIES = new Set(['cron', 'system']);
 import { preflightCheck, getAgentTrustContext } from './lib/trustgraph-preflight.mjs';
 import { runScan as runTrustGraphScan } from './lib/trustgraph-scanner.mjs';
@@ -11150,7 +11150,37 @@ app.post('/tools/run', async (req, res) => {
   // include their identity — prevents 403s from missing JWT/agent headers
   // on internal tool calls. External requests still require proper auth.
   const isLocalhost = req.ip === '127.0.0.1' || req.ip === '::1' || req.ip === '::ffff:127.0.0.1';
-  const agentId = args?.agent || req.headers['x-agent-id'] || (isLocalhost ? 'eliza' : req.ip);
+  // Identity binding, mirroring the fleet-chat/send rule: a scoped
+  // credential (verified cert or xrt_ agent key) pins the caller to that
+  // identity. args.agent / x-agent-id used to win over everything, so any
+  // credential holder could claim any agent — including a CORE roster name.
+  // Now the credential wins; a cert mismatch is refused rather than quietly
+  // honoured. Master RELAY_API_KEY and localhost header trust are unchanged
+  // (that is the operator path).
+  // Only an EXPLICIT claim can mismatch. Tunnel traffic arrives as
+  // localhost (cloudflared runs on this host), so the 'eliza' fallback is a
+  // default, not a claim — refusing it would lock out every cert holder who
+  // omits args.agent.
+  const explicitClaim = args?.agent || req.headers['x-agent-id'];
+  const claimedId = explicitClaim || (isLocalhost ? 'eliza' : req.ip);
+  let agentId = claimedId;
+  if (req.certAuth?.agent_id) {
+    const claimed = String(claimedId || '').trim().toLowerCase();
+    const certified = String(req.certAuth.agent_id).trim().toLowerCase();
+    // Accept the short form as well: certificates are issued as "hermes-001"
+    // and people write "hermes".
+    const aliases = new Set([certified, certified.replace(/-001$/, '')]);
+    if (explicitClaim && !aliases.has(claimed)) {
+      return res.status(403).json({
+        error: `This certificate belongs to ${req.certAuth.agent_id}, not ${claimedId}.`,
+        code: 'agent_cert_mismatch',
+        certified_as: req.certAuth.agent_id,
+      });
+    }
+    agentId = req.certAuth.agent_id;
+  } else if (req.agentAuth?.agent_id) {
+    agentId = req.agentAuth.agent_id;
+  }
   trackRequest('/tools/run', tool);
   
   if (!tool) {
@@ -11233,7 +11263,7 @@ app.post('/tools/run', async (req, res) => {
     });
   }
   
-  const auth = checkToolAccess(agentId, tool, toolLevel);
+  const auth = await checkToolAccessWithCredentials(agentId, tool, toolLevel, { req });
   if (!auth.authorized) {
     return res.status(403).json({
       error: auth.reason,
@@ -13071,7 +13101,7 @@ async function routeFleetMessage(entry) {
 
     // Authorize the agent
     const toolLevel = getToolLevel(toolName);
-    const auth = checkToolAccess(agentName, toolName, toolLevel);
+    const auth = await checkToolAccessWithCredentials(agentName, toolName, toolLevel, { req: null });
     if (!auth.authorized) {
       addFleetMessage('system', `⚠️ ${agentName} tried to call ${toolName} but was denied: ${auth.reason}`, 'fleet');
       return { executed: false, error: auth.reason };

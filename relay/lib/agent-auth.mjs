@@ -25,6 +25,7 @@
  */
 import {
   CAP_LEVELS, resolveAccessLevel, isInternalAgent, refreshRoster, tierFloor,
+  certTierToCap, normaliseAgentId,
 } from './cap.mjs';
 
 // Kick the roster load once at module load. Deliberately not awaited: a slow or
@@ -156,6 +157,87 @@ export function checkToolAccess(agentId, toolName, toolLevel) {
   }
 
   // CORE-only tools — blocked for non-core agents
+  if (toolLevel === TRUST_LEVELS.CORE) {
+    return {
+      authorized: false,
+      reason: `Tool "${toolName}" requires CORE agent access. CORE is reserved for internal fleet agents resolved from the roster.`,
+    };
+  }
+
+  return { authorized: false, reason: `Unknown authorization level for tool "${toolName}"` };
+}
+
+/**
+ * Credential-aware gate. Identical fast paths to checkToolAccess(); the
+ * TRUSTED branch additionally presents the caller's XMRT CERT (req.certAuth,
+ * set by the cert:verified middleware) and TrustGraph score (computed from
+ * public.trust_events) to resolveAccessLevel, which the sync path calls with
+ * none of them. Fails closed: credential-gathering errors degrade to the
+ * sync behaviour, never to a grant.
+ */
+export async function checkToolAccessWithCredentials(agentId, toolName, toolLevel, { req } = {}) {
+  if (!agentId) {
+    return { authorized: false, reason: 'No agent identity provided' };
+  }
+  const agent = agentId.toLowerCase().trim();
+
+  const denied = TOOL_DENIALS[agent];
+  if (denied && Object.hasOwn(denied, toolName)) {
+    return { authorized: false, denied: true, reason: denied[toolName] };
+  }
+
+  if (toolLevel === TRUST_LEVELS.PUBLIC) {
+    return { authorized: true };
+  }
+
+  const rosterAccess = resolveAccessLevel(agentId);
+  if (rosterAccess.level === CAP_LEVELS.CORE) {
+    return { authorized: true, level: TRUST_LEVELS.CORE, resolvedBy: 'cap' };
+  }
+
+  if (toolLevel === TRUST_LEVELS.TRUSTED) {
+    // Gather the credentials the sync path never saw.
+    let cert = null;
+    if (req && req.certAuth) {
+      cert = {
+        valid: true,
+        tier: certTierToCap(req.certAuth.tier),
+        certTierRaw: req.certAuth.tier,
+        agent_id: req.certAuth.agent_id,
+      };
+    }
+
+    let trustScore = null;
+    try {
+      const { computeScoreFromDb } = await import('./trustgraph-engine.mjs');
+      const { query } = await import('./db.mjs');
+      const norm = normaliseAgentId(agentId);
+      const candidates = [...new Set([`did:xmrt:${norm}`, agentId, `did:xmrt:${agent}`])];
+      for (const did of candidates) {
+        const res = await computeScoreFromDb(query, did, (cert && cert.tier) || 'explorer');
+        if (res && res.record_version > 0) { trustScore = res.score; break; }
+        if (trustScore === null && res && Number.isFinite(res.score)) trustScore = res.score;
+      }
+    } catch (e) {
+      console.log('[agent-auth] trust score lookup failed (failing closed):', e.message);
+    }
+
+    const access = resolveAccessLevel(agentId, {
+      cacTier: cert ? cert.tier : null,
+      trustScore,
+      hasCert: !!(cert && cert.valid),
+      cert,
+    });
+
+    if (access.level === CAP_LEVELS.TRUSTED) {
+      return { authorized: true, level: TRUST_LEVELS.TRUSTED, resolvedBy: 'cap', detail: access.detail };
+    }
+    if (trustedAgents.has(agent)) {
+      return { authorized: true, level: TRUST_LEVELS.TRUSTED, resolvedBy: 'registry' };
+    }
+    return { authorized: false, reason: access.reason };
+  }
+
   if (toolLevel === TRUST_LEVELS.CORE) {
     return {
       authorized: false,
