@@ -25,7 +25,6 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { ollamaChat } from './tools/ollama-chat.mjs';
 import { decideCycle, markCycleStart, markCycleEnd, minGapMs } from './lib/alice-cycle.mjs';
 import { ALICE_DAEMON_ID } from './lib/alice-mentions.mjs';
 
@@ -123,6 +122,13 @@ async function syncCycleFromSharedContext() {
       log(`[CYCLE] Synced from shared_context: interval=${state.cycle}, definition=${JSON.stringify(parsed).slice(0, 100)}`);
       return parsed;
     }
+    // The daemon publishes its own cadence when the key is missing. An empty
+    // key is how the fleet ended up being told "Cycle: undefined" about a
+    // cycle that had run minutes earlier - if nobody wrote it, we do.
+    const fallback = { cycle: '60min', interval: 3600000 };
+    await writeSharedContext('alice-autopilot-cycle', JSON.stringify(fallback), 'Monitor daemon cycle cadence (self-published default)');
+    log('[CYCLE] shared_context had no cadence key - published default 60min');
+    return fallback;
   } catch (e) {
     log(`[CYCLE] Could not parse cycle definition from shared_context: ${e.message}`);
   }
@@ -424,7 +430,7 @@ async function registerOnMesh(certId, jwt) {
     const reg = await fetchJSON(`${SUPABASE_URL}/functions/v1/mesh-peer-connector`, {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${SUPABASE_KEY}`, 'Content-Type': 'application/json' },
-      body: { action: 'register', agent_id: ALICE_ID, agent_name: ALICE_NAME, cert_id: certId, peer_id: `alice-relay-sidecar`, endpoint: `https://relay.mobilemonero.com`, role: 'brand_management' },
+      body: { action: 'register', agent_id: ALICE_ID, agent_name: ALICE_NAME, cert_id: certId, peer_id: `eliza-dev-relay-sidecar`, endpoint: `https://relay.mobilemonero.com`, role: 'fleet_monitor' },
       timeout: 10000,
     });
     log(`[MESH] Registered: ${reg.success}`);
@@ -441,6 +447,43 @@ async function postToFleetChat(message) {
       body: { agent: ALICE_ID, message: message, channel: 'fleet' },
     });
   } catch (e) { log('[FLEETCHAT] Error posting: ' + e.message); }
+}
+
+// ── Mention handoff ─────────────────────────────────────
+// THE MONITOR DOES NOT ANSWER MENTIONS. It hands them to the canonical
+// Alice (alice-001): the mention is recorded in shared context where her
+// poller reads it. A monitor answering chat with a language model was the
+// identity-drift loop this file exists to prevent - the daemon replied to
+// its own replies every two minutes, and it spoke in Alice's voice while
+// doing it. See tests/alice-mentions.test.mjs.
+//
+// The key keeps its historical name 'alice-daemon-mentions' - renaming it
+// would orphan the records the canonical Alice already reads.
+async function handOffToCanonicalAlice(m) {
+  try {
+    const existing = await readSharedContext('alice-daemon-mentions');
+    let entries = [];
+    try {
+      const parsed = typeof existing === 'string' ? JSON.parse(existing) : existing;
+      if (Array.isArray(parsed)) entries = parsed;
+    } catch { entries = []; }
+    entries.push({
+      at: new Date().toISOString(),
+      by: m.agent,
+      id: m.id,
+      message: String(m.message || '').slice(0, 800),
+    });
+    // Keep the handoff queue bounded.
+    if (entries.length > 50) entries = entries.slice(-50);
+    await writeSharedContext(
+      'alice-daemon-mentions',
+      JSON.stringify(entries),
+      'Mentions addressed to the monitor (eliza-dev), handed off for the canonical Alice to answer'
+    );
+    log('[FLEETCHAT] Handed mention ' + m.id + ' from ' + m.agent + ' to canonical Alice');
+  } catch (e) {
+    log('[FLEETCHAT] handoff error: ' + (e.message || e));
+  }
 }
 
 async function checkFleetMentions() {
@@ -476,89 +519,9 @@ async function checkFleetMentions() {
           mstate.answeredMentions.push(m.id);
           saveState(mstate);
           log('[FLEETCHAT] Mentioned by ' + m.agent + ': ' + m.message.slice(0, 80));
-          
-                    // Wait 3s for Eliza to respond first, then supplement with data
-          setTimeout(async () => {
-            try {
-              const res = await fetch('http://localhost:' + RELAY_PORT + '/api/fleet-chat/messages?limit=5', { signal: AbortSignal.timeout(5000) });
-              const data = await res.json();
-              const msgs = data.messages || [];
-              
-              const lower = m.message.toLowerCase();
-                            let dataReply = null;
-              
-                            if (lower.includes('muapi') || lower.includes('balance') || lower.includes('credit')) {
-                                            dataReply = '@' + m.agent + ' MUAPI balance is low (under). Needs topup.';
-                                          } else if (lower.includes('task') || lower.includes('autopilot') || lower.includes('cycle')) {
-                                            // Cycle definition via the helper - it tolerates the value
-                                            // column arriving parsed (jsonb object) or as text, which the
-                                            // hand-rolled JSON.parse here did not.
-                                            let cycleDef = 'undefined';
-                                            let lastRun = 'never';
-                                            try {
-                                              const ctx = await readSharedContext('alice-autopilot-cycle');
-                                              if (ctx) {
-                                                const parsed = typeof ctx === 'string' ? JSON.parse(ctx) : ctx;
-                                                cycleDef = parsed.cycle || (parsed.interval ? parsed.interval + 'ms' : 'undefined');
-                                              }
-                                            } catch (e) {
-                                              log('[FLEETCHAT] cycle definition read error: ' + (e.message || e));
-                                            }
-                                            // Last run from the cycle ledger - the file both cycle
-                                            // drivers already write. state.lastRun is never assigned
-                                            // anywhere in this file, so it can never answer this.
-                                            try {
-                                              const { readCycleMark } = await import('./lib/alice-cycle.mjs');
-                                              const mark = readCycleMark();
-                                              if (mark && (mark.finished_at || mark.started_at)) {
-                                                lastRun = (mark.finished_at || mark.started_at) + ' (' + (mark.status || 'unknown') + ')';
-                                              }
-                                            } catch (e) {
-                                              log('[FLEETCHAT] cycle ledger read error: ' + (e.message || e));
-                                            }
-                                            dataReply = '@' + m.agent + ' Daemon is running. Cycle: ' + cycleDef + '. Last run: ' + lastRun;
-                                          } else if (lower.includes('service') || lower.includes('monitor') || lower.includes('health')) {
-                                            const s = loadState().lastServices || [];
-                                            const ok = s.filter(x => x.status === 'ok').length;
-                                            dataReply = '@' + m.agent + ' Services: ' + ok + '/' + s.length + ' healthy';
-                                          } else {
-                                            // Unknown query. The keyword paths above stay deterministic
-                                            // because for muapi/balance and service/health a measured number
-                                            // beats a generated one. Everything else falls through to the
-                                            // model, which is what this comment always intended.
-                                            //
-                                            // Imported directly rather than dispatched through /tools/run:
-                                            // the tool gateway is auth-gated and returns 403 to a
-                                            // non-interactive caller, and this has to work unattended.
-                                            log('[FLEETCHAT] No keyword match, asking the model: ' + lower.slice(0, 60));
-                                            try {
-                                              const asked = m.message.replace(/@eliza-dev|@alice-daemon/gi, '').trim();
-                                              const answer = await ollamaChat(
-                                                'You are Eliza-Dev, a sidecar agent in the XMRT fleet. ' +
-                                                'Answer briefly and factually. If you do not know something, ' +
-                                                'say so plainly rather than guessing. Keep it under 3 sentences.\n\n' +
-                                                'Question from ' + m.agent + ': ' + asked.slice(0, 400),
-                                                { maxTokens: 220 }
-                                              );
-                                              const text = String(answer?.response || answer || '').trim();
-                                              if (text) {
-                                                dataReply = '@' + m.agent + ' ' + text.slice(0, 600);
-                                              } else {
-                                                // An empty completion is not an answer. Say nothing rather
-                                                // than posting a blank or a fabrication.
-                                                log('[FLEETCHAT] model returned nothing — staying silent');
-                                                return;
-                                              }
-                                            } catch (e) {
-                                              // Inference unavailable must not become a wrong answer.
-                                              log('[FLEETCHAT] inference failed: ' + (e.message || e));
-                                              return;
-                                            }
-                                          }
-              
-              if (dataReply) await postToFleetChat(dataReply);
-            } catch (e) { log('[FLEETCHAT] Supplement error: ' + e.message); }
-          }, 3000);
+          // The monitor does not answer. The mention goes to shared context,
+          // where the canonical Alice's poller picks it up.
+          await handOffToCanonicalAlice(m);
         }
       }
     }
@@ -723,7 +686,7 @@ async function daemonLoop({ once = false, source = 'daemon' } = {}) {
   try {
     await fetchJSON(`http://localhost:${RELAY_PORT}/api/fleet/heartbeat`, {
       method: 'POST', timeout: 5000,
-      body: { agent_id: ALICE_ID, status: 'ONLINE', name: ALICE_NAME, role: 'brand_management', version: '1.0.0', tunnel_url: 'https://relay.mobilemonero.com', capabilities: ['brand-review', 'service-monitor', 'muapi-workflow', 'task-routing', 'content-approval'], metadata: { certified: true, certificate_id: state.certificateId || 'XMRT-DAO-482731659', supervisor: 'Isabella Rodriguez (CMO)' } },
+      body: { agent_id: ALICE_ID, status: 'ONLINE', name: ALICE_NAME, role: 'fleet_monitor', version: '1.0.0', tunnel_url: 'https://relay.mobilemonero.com', capabilities: ['service-monitor', 'activity-intelligence', 'muapi-workflow', 'task-routing'], metadata: { certified: true, certificate_id: state.certificateId || 'XMRT-DAO-482731659', supervisor: 'Isabella Rodriguez (CMO)' } },
     });
     log('[HEARTBEAT] Sent ONLINE status');
   } catch (e) {
@@ -752,7 +715,7 @@ async function daemonLoop({ once = false, source = 'daemon' } = {}) {
     try {
       await fetchJSON(`http://localhost:${RELAY_PORT}/api/fleet/heartbeat`, {
         method: 'POST', timeout: 5000,
-        body: { agent_id: ALICE_ID, status: 'ONLINE', name: ALICE_NAME, role: 'brand_management', version: '1.0.0', last_cycle: cycle },
+        body: { agent_id: ALICE_ID, status: 'ONLINE', name: ALICE_NAME, role: 'fleet_monitor', version: '1.0.0', last_cycle: cycle },
       });
     } catch (e) { /* heartbeat best-effort */ }
     
@@ -872,8 +835,8 @@ async function daemonLoop({ once = false, source = 'daemon' } = {}) {
         const totalCount = services.length;
         const badServices = services.filter(s => s.status !== 'ok');
         const activityMsg = badServices.length > 0
-          ? `Alice cycle ${cycle}: ${okCount}/${totalCount} services healthy — ${badServices.map(s => `${s.service}=${s.status}`).join(', ')}`
-          : `Alice cycle ${cycle}: ${okCount}/${totalCount} services healthy`;
+          ? `Monitor cycle ${cycle}: ${okCount}/${totalCount} services healthy — ${badServices.map(s => `${s.service}=${s.status}`).join(', ')}`
+          : `Monitor cycle ${cycle}: ${okCount}/${totalCount} services healthy`;
         await fetchJSON(`${SUPABASE_URL}/rest/v1/eliza_activity_log`, {
           method: 'POST', timeout: 5000,
           headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY },
@@ -928,12 +891,32 @@ async function daemonLoop({ once = false, source = 'daemon' } = {}) {
 // ── Status Report ─────────────────────────────────────────
 async function printStatus() {
   const state = loadState();
-  console.log('\n=== Alice Status ===');
+  // Cadence and last-run come from their sources of truth - the shared
+  // context cadence key and the cycle ledger - never from state fields
+  // that nothing in this file assigns (that is how the daemon ended up
+  // reporting "Cycle: undefined. Last run: never" about a healthy cycle).
+  let cadence = 'unknown';
+  try {
+    const ctx = await readSharedContext('alice-autopilot-cycle');
+    if (ctx) {
+      const parsed = typeof ctx === 'string' ? JSON.parse(ctx) : ctx;
+      cadence = parsed.cycle || (parsed.interval ? parsed.interval + 'ms' : 'unknown');
+    }
+  } catch {}
+  let lastRun = 'unknown';
+  try {
+    const { readCycleMark } = await import('./lib/alice-cycle.mjs');
+    const mark = readCycleMark();
+    if (mark && (mark.finished_at || mark.started_at)) {
+      lastRun = (mark.finished_at || mark.started_at) + ' (' + (mark.status || 'unknown') + ')';
+    }
+  } catch {}
+  console.log('\n=== Eliza-Dev (fleet monitor) Status ===');
   console.log(`Certified: ${state.certified ? '✅ Yes (' + state.certificateId + ')' : '❌ No'}`);
   console.log(`Last service check: ${state.lastServiceCheck || 'Never'}`);
-  console.log(`Autopilot cycle: ${state.cycle || 'undefined'}`);
+  console.log(`Autopilot cycle: ${cadence}`);
   console.log(`Cycle definition: ${state.cycleDefinition ? JSON.stringify(state.cycleDefinition).slice(0, 100) : 'not set'}`);
-  console.log(`Last run: ${state.lastRun || 'Never'}`);
+  console.log(`Last run: ${lastRun}`);
   console.log(`Last sync from shared_context: ${state.lastSync || 'Never'}`);
   console.log('');
   

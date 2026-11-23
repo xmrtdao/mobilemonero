@@ -138,7 +138,7 @@ section('it does not call itself Alice');
   check('the heartbeat name is not "Alice"',
     !/const ALICE_NAME = 'Alice'/.test(aliceCode));
   check('and it is something true',
-    /const ALICE_NAME = 'Fleet Monitor'/.test(aliceCode));
+    /const ALICE_NAME = 'Eliza-Dev'/.test(aliceCode));
   check('the role is not brand management',
     !/role: 'brand_management'/.test(aliceCode) && !/role: 'brand_management'/.test(aliceCode));
   check('and it does not claim capabilities it lacks',
