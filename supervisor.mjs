@@ -727,6 +727,25 @@ const SERVICE_DEFS = [
 // leaves; the frontend must come after the backend in the order.
 const START_ORDER = ['pg', 'local-sb', 'ollama', 'vite', 'health-server', 'cuttlefishclaws-mcp', 'xmrtdao-suite-mcp', 'page-agent-mcp', 'relay', 'tunnel', 'designer', 'alice', 'cron-engine-v2', 'security', 'verifier', 'campaign-scheduler', 'opencode', 'opencode-agent', 'browser-view', 'dsh', 'resume-server', 'graytech', 'atreyus-backend', 'atreyus-frontend', 'openfilm', 'hermes', 'moss-tts'];
 
+// ── Service profiles (resident vs on-demand) ─────────────────────────
+// relay-data/service-profiles.json lists services that must NOT be
+// auto-started at boot or auto-restarted by the tick loop. On-demand
+// services can still be started explicitly via service_control
+// (start/restart) and are adopted + monitored while running. An absent
+// or malformed file means everything is resident (legacy behavior).
+// Re-read every tick so edits take effect without a supervisor restart.
+const PROFILES_FILE = join(DATA_DIR, 'service-profiles.json');
+function loadOnDemandServices() {
+  try {
+    const j = JSON.parse(readFileSync(PROFILES_FILE, 'utf8'));
+    return new Set(Array.isArray(j?.onDemand) ? j.onDemand : []);
+  } catch {
+    return new Set();
+  }
+}
+let ON_DEMAND = loadOnDemandServices();
+const ON_DEMAND_LOGGED = new Set();
+
 // ── State ────────────────────────────────────────────────────────────
 const state = {};
 let shuttingDown = false;
@@ -1366,6 +1385,9 @@ async function checkServiceHealth(name) {
 async function tick() {
   const stateFile = loadState();
 
+  // Pick up profile edits without a supervisor restart.
+  ON_DEMAND = loadOnDemandServices();
+
   // ── Process agent-queued service actions ──
   // The relay's `service_control` tool writes actions to service-actions.json;
   // the supervisor executes them here. Without this, queued restarts pile up
@@ -1475,6 +1497,19 @@ async function tick() {
       // Process not found — need to start
       const s = state[name];
       if (!s || !s.child || s.child.killed) {
+        // On-demand services (relay-data/service-profiles.json) are never
+        // auto-started by the tick. They come up only via an explicit
+        // service_control start/restart, which calls startService directly.
+        // While running they are adopted and monitored like any resident
+        // service; when stopped they stay stopped. Log once per service to
+        // keep the 30s tick from spamming the log.
+        if (ON_DEMAND.has(name)) {
+          if (!ON_DEMAND_LOGGED.has(name)) {
+            log(`${name} is on-demand — staying stopped until service_control start`);
+            ON_DEMAND_LOGGED.add(name);
+          }
+          continue;
+        }
         await startService(name);
         continue;
       }
