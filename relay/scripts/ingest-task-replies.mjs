@@ -289,7 +289,7 @@ async function main() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              agent: 'alice-daemon',
+              agent: 'eliza-dev',
               message: `✅ **Task completed by human confirmation** — ${task.title}\n`
                 + `The client replied: "${String(replyText).slice(0, 200)}"`,
               channel: 'fleet',

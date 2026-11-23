@@ -27,6 +27,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { ollamaChat } from './tools/ollama-chat.mjs';
 import { decideCycle, markCycleStart, markCycleEnd, minGapMs } from './lib/alice-cycle.mjs';
+import { ALICE_DAEMON_ID } from './lib/alice-mentions.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -60,8 +61,12 @@ const RESEND_KEY = process.env.RESEND_API_KEY || '';
 const RESEND_XMRT_KEY = process.env.RESEND_XMRT_API_KEY || '';
 const MUAPI_KEY = process.env.MUAPI_API_KEY || '';
 const RELAY_PORT = 8080;
-const ALICE_ID = 'alice-daemon';
-const ALICE_NAME = 'Alice';
+// Renamed 2026-11-23: the daemon identifies as Eliza-Dev (per Joe). The id
+// comes from lib/alice-mentions.mjs so code, tests and mention routing can
+// never disagree about what the daemon is called. The legacy id
+// 'alice-daemon' is still accepted in mention matching during the transition.
+const ALICE_ID = ALICE_DAEMON_ID;
+const ALICE_NAME = 'Eliza-Dev';
 
 // Which driver is running this process. The daemon is 'daemon'; a tick run
 // by the relay is 'relay-tick'. It is recorded in the cycle ledger, so the
@@ -87,7 +92,7 @@ async function readSharedContext(key) {
   try {
     const res = await fetchJSON(`http://localhost:${RELAY_PORT}/tools/run`, {
       method: 'POST', timeout: 5000,
-      headers: { 'x-agent-id': 'alice-daemon' },
+      headers: { 'x-agent-id': 'eliza-dev' },
       body: { tool: 'shared-context', args: { action: 'read', key } },
     });
     return res?.context?.value || null;
@@ -98,7 +103,7 @@ async function writeSharedContext(key, value, description) {
   try {
     await fetchJSON(`http://localhost:${RELAY_PORT}/tools/run`, {
       method: 'POST', timeout: 5000,
-      headers: { 'x-agent-id': 'alice-daemon' },
+      headers: { 'x-agent-id': 'eliza-dev' },
       body: { tool: 'shared-context', args: { action: 'write', key, value, description } },
     });
   } catch {}
@@ -459,12 +464,13 @@ async function checkFleetMentions() {
     const seen = new Set(mstate.answeredMentions);
     for (const m of msgs) {
       // Never answer your own messages. The daemon's replies are prefixed
-      // "@alice-daemon" (threaded to the mentioner), so without this guard
+      // "@eliza-dev" (threaded to the mentioner), so without this guard
       // every reply re-triggers this filter and the daemon talks to itself
       // forever - new message ids each round, so answeredMentions can't catch it.
       if (m.agent === ALICE_ID) continue;
-      // Check for @alice mentions in recent messages (last 5 min)
-      if (m.ts > now - 300000 && (m.message.toLowerCase().includes('@alice-daemon'))) {
+      // Check for daemon mentions in recent messages (last 5 min).
+      // Legacy @alice-daemon mentions are accepted during the rename transition.
+      if (m.ts > now - 300000 && (m.message.toLowerCase().includes('@eliza-dev') || m.message.toLowerCase().includes('@alice-daemon'))) {
         if (!seen.has(m.id)) {
           seen.add(m.id);
           mstate.answeredMentions.push(m.id);
@@ -526,9 +532,9 @@ async function checkFleetMentions() {
                                             // non-interactive caller, and this has to work unattended.
                                             log('[FLEETCHAT] No keyword match, asking the model: ' + lower.slice(0, 60));
                                             try {
-                                              const asked = m.message.replace(/@alice-daemon/gi, '').trim();
+                                              const asked = m.message.replace(/@eliza-dev|@alice-daemon/gi, '').trim();
                                               const answer = await ollamaChat(
-                                                'You are Alice, a sidecar agent in the XMRT fleet. ' +
+                                                'You are Eliza-Dev, a sidecar agent in the XMRT fleet. ' +
                                                 'Answer briefly and factually. If you do not know something, ' +
                                                 'say so plainly rather than guessing. Keep it under 3 sentences.\n\n' +
                                                 'Question from ' + m.agent + ': ' + asked.slice(0, 400),
@@ -812,7 +818,7 @@ async function daemonLoop({ once = false, source = 'daemon' } = {}) {
 
       for (const t of transitions) {
         observations.push({
-          agent_id: 'alice-daemon',
+          agent_id: ALICE_ID,
           agent_role: 'synthesizer',
           memory_type: 'event',
           scope: `service:${t.service}`,
@@ -828,7 +834,7 @@ async function daemonLoop({ once = false, source = 'daemon' } = {}) {
       const bad = services.filter(s => s.status !== 'ok');
       if (bad.length > 0) {
         observations.push({
-          agent_id: 'alice-daemon',
+          agent_id: ALICE_ID,
           agent_role: 'observer',
           memory_type: 'observation',
           scope: 'fleet',
@@ -843,7 +849,7 @@ async function daemonLoop({ once = false, source = 'daemon' } = {}) {
       const lastEmail2 = prevState.lastEmailParse;
       if (lastEmail2) {
         observations.push({
-          agent_id: 'alice-daemon',
+          agent_id: ALICE_ID,
           agent_role: 'observer',
           memory_type: 'observation',
           scope: 'fleet',
@@ -875,7 +881,7 @@ async function daemonLoop({ once = false, source = 'daemon' } = {}) {
             activity_type: 'service_check',
             title: activityMsg,
             status: badServices.length > 0 ? 'warning' : 'info',
-            agent_id: 'alice-daemon',
+            agent_id: ALICE_ID,
           },
         });
       } catch (e) { log('[ACTIVITY] Error: ' + e.message); }

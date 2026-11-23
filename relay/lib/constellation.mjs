@@ -38,7 +38,9 @@ import { computeScore, getBand } from './trustgraph-engine.mjs';
 const SIMPLE_NAMES = [
   'vex', 'eliza', 'alice', 'hermes', 'arch', 'trib', 'builder', 'sovereign',
   'trustgraph', 'dao', 'global-communicator', 'hermes-agent', 'alice-sidecar',
-  'fleet-cq', 'test-agent', 'jobby', 'pfp', 'announcer', 'alice-daemon',
+  // 'eliza-dev' is the daemon renamed from 'alice-daemon' (2026-11-23);
+  // both are kept so historical events still resolve to a chart line.
+  'fleet-cq', 'test-agent', 'jobby', 'pfp', 'announcer', 'eliza-dev', 'alice-daemon',
 ];
 
 const DID_OVERRIDES = {

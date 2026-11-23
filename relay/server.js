@@ -13868,10 +13868,11 @@ I will execute the tool and come back for your final answer.\n\n**FORMAT RULE: R
   // The Hermes persona and FLEET_AGENTS.hermes are untouched: the bridge is
   // still there for the Termux harness when it is actually in use.
   //
-  // Guarded against self-trigger. Alice's own replies carry agent
-  // 'alice-daemon', and without this her answer would re-enter here, produce
-  // another mention, and she would answer that forever.
-    const mentionsAlice = /@alice-daemon|@alice\b/i.test(entry.message || '');
+  // Guarded against self-trigger. The daemon's own replies carry agent
+  // 'eliza-dev' (renamed from 'alice-daemon' 2026-11-23), and without this
+  // her answer would re-enter here, produce another mention, and she would
+  // answer that forever.
+    const mentionsAlice = /@eliza-dev|@alice-daemon|@alice\b/i.test(entry.message || '');
 
     // An explicit mention needs NO relay at all.
     //
@@ -13890,14 +13891,15 @@ I will execute the tool and come back for your final answer.\n\n**FORMAT RULE: R
     const needsAliceRelay =
       !mentionsAlice &&
       (entry.channel === 'all' || entry.channel === 'alice') &&
-      entry.agent !== 'alice-daemon' && entry.agent !== 'alice' &&
+      entry.agent !== 'eliza-dev' && entry.agent !== 'alice-daemon' && entry.agent !== 'alice' &&
+      (entry.agentLabel || '') !== 'eliza-dev' &&
       (entry.agentLabel || '') !== 'alice-daemon' &&
       !/^system$/i.test(entry.agent || '');
 
     if (needsAliceRelay) {
       try {
-        await postAndReRoute('alice-daemon',
-          ('@alice-daemon ' + String(entry.message || '')).slice(0, 800), 'fleet');
+        await postAndReRoute('eliza-dev',
+          ('@eliza-dev ' + String(entry.message || '')).slice(0, 800), 'fleet');
         results.alice_notified = true;
       } catch (e) {
         results.alice = { error: e.message };
@@ -21672,7 +21674,7 @@ app.post('/api/alice/tick', async (req, res) => {
         ? (result.ran ? `cycle ${result.cycle} ran in ${result.duration_ms}ms` : `not due — ${result.reason}`)
         : `the tick process exited with code ${code}`,
       { ticket, exit_code: code, ran: result ? !!result.ran : null, duration_ms: result ? result.duration_ms : null },
-      'alice-daemon'
+      'eliza-dev'
     ).catch(() => {});
   });
 

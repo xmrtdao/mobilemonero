@@ -47,7 +47,9 @@ export const CORE_AGENTS = new Set(['vex', 'hermes', 'eliza', 'eliza-cloud', 'al
   'trib', 'arch', 'builder', 'sovereign', 'trustgraph', 'dao', 'global-communicator',
   'ai-chat-local-context', 'anya-sharma', 'cron', 'jobby', 'jobby-mcjobberson', 'jobby-001',
   // Fleet chat aliases (same agents, different name format)
-  'vex-user', 'vex-captain,-hms-speedy', 'alice-sidecar', 'alice-daemon', 'eliza-quartermaster',
+  // 'eliza-dev' is the daemon renamed from 'alice-daemon' (2026-11-23); the
+  // legacy id stays so in-flight credentials and messages don't break.
+  'vex-user', 'vex-captain,-hms-speedy', 'alice-sidecar', 'eliza-dev', 'alice-daemon', 'eliza-quartermaster',
   'hermes-agent', 'hermes',
 ]);
 

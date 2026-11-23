@@ -1044,7 +1044,7 @@ loadAgentExperienceCard();
                           } else if (m.agent === 'hermes' || m.agent === 'hermes-agent') nameColor = '#C9A227';
                           else if (m.agent === 'eliza') nameColor = '#A98AD6';
                           else if (m.agent === 'vex') nameColor = '#8FC97A';
-                          else if (m.agent === 'alice' || m.agent === 'alice-daemon') nameColor = '#63C7D4';
+                          else if (m.agent === 'alice' || m.agent === 'eliza-dev' || m.agent === 'alice-daemon') nameColor = '#63C7D4';
                           else if (m.agent === 'trib') nameColor = '#DC8A1E';
                           else if (m.agent === 'arch') nameColor = '#A98AD6';
                           else if (m.agent === 'builder') nameColor = '#8FC97A';
