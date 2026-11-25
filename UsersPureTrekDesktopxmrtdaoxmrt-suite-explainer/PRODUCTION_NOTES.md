@@ -15,3 +15,8 @@ PHP2Shell means CVE-2026-109618 and CVE-2026-109619. This film explains the memo
 
 ## Brand references
 Gray Tech: near-black field, signal green, warning yellow, alert magenta, tactical HUD/grid. Product-line references: AstraGaze, TAC-OPS, vulnerability scanning, sovereign capability. CTA: Cory Gray / cory@kingdombiz.biz.
+
+
+## Corrected Visual Context
+
+The final evergreen cut uses the official NCSC PHP advisory screenshot for the vulnerability and CVE beat and the official Wiz PHP2Shell analysis screenshot for the AI-assisted discovery beat. The unrelated Gray Tech awareness-console screenshot was removed from the project and is no longer referenced. The Gray Tech homepage crop remains the brand-setting visual.
