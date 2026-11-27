@@ -49,6 +49,10 @@ export const CORE_AGENTS = new Set(['vex', 'hermes', 'eliza', 'eliza-cloud', 'al
   // Suite executives (edge functions) — core agents with native tool calling
   'ai-chat', 'vercel-ai-chat', 'deepseek-chat', 'gemini-chat', 'openai-chat', 'coo-chat',
   'omar-al-farsi', 'bella-rodriguez', 'klaus-richter', 'akari-tanaka',
+  // Normalised executive agent ids (from setCurrentAgentId) — needed because
+  // the relay's /tools/run resolves identity from the x-agent-id header.
+  'dr--anya-sharma', 'dr-anya-sharma', 'isabella--bella--rodriguez', 'isabella-bella-rodriguez',
+  'ms-bella-rodriguez', 'mr-omar-al-farsi', 'mr-klaus-richter', 'ms-akari-tanaka', 'eliza',
   // Fleet chat aliases (same agents, different name format)
   // 'eliza-dev' is the daemon renamed from 'alice-daemon' (2026-11-23); the
   // legacy id stays so in-flight credentials and messages don't break.

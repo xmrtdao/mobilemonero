@@ -6882,6 +6882,9 @@ app.get('/api/suite/users', async (req, res) => {
 
 // ── Analytics ─────────────────────────────────────────────────────────
 app.get('/api/suite/analytics', async (req, res) => {
+
+  // DISABLED: Suite dashboard telemetry polling redirected to activity-intel.
+  return res.status(410).json({"error": "Endpoint disabled", "message": "api/suite/analytics is disabled. Redirect suite dashboard polling to POST /api/suite/activity-log.", "redirect": "/api/suite/activity-log"});
   trackRequest('/api/suite/analytics');
   try {
     const company = req.query.company;
@@ -6906,6 +6909,9 @@ app.get('/api/suite/analytics', async (req, res) => {
 });
 
 app.get('/api/suite/revenue-data', async (req, res) => {
+
+  // DISABLED: Suite dashboard telemetry polling redirected to activity-intel.
+  return res.status(410).json({"error": "Endpoint disabled", "message": "api/suite/revenue-data is disabled. Redirect suite dashboard polling to POST /api/suite/activity-log.", "redirect": "/api/suite/activity-log"});
   trackRequest('/api/suite/revenue-data');
   try {
     // Return per-company revenue per month (simplified — from campaigns)
@@ -6983,6 +6989,9 @@ app.patch('/api/suite/email-activity/:resendId', async (req, res) => {
 });
 
 app.get('/api/suite/email-stats', async (req, res) => {
+
+  // DISABLED: Suite dashboard telemetry polling redirected to activity-intel.
+  return res.status(410).json({"error": "Endpoint disabled", "message": "api/suite/email-stats is disabled. Redirect suite dashboard polling to POST /api/suite/activity-log.", "redirect": "/api/suite/activity-log"});
   trackRequest('/api/suite/email-stats');
   try {
     const company = req.query.company;
@@ -20232,6 +20241,9 @@ app.get('/api/entity-resolver/metrics', (req, res) => {
 });
 
 app.get('/api/suite/telemetry', async (req, res) => {
+
+  // DISABLED: Suite dashboard telemetry polling redirected to activity-intel.
+  return res.status(410).json({"error": "Endpoint disabled", "message": "api/suite/telemetry is disabled. Redirect suite dashboard polling to POST /api/suite/activity-log.", "redirect": "/api/suite/activity-log"});
   // ── Telemetry cache (30s TTL) — reduces /api/suite/telemetry from ~10.9s
   // to <2s by reusing the previous poll's data instead of re-scanning the
   // 2.8GB activity log, running table counts, and regenerating the graph.

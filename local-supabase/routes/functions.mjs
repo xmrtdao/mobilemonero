@@ -136,6 +136,19 @@ function portInUse(port) {
   });
 }
 
+// Can we actually BIND this port? Connect-based checks miss sockets stuck in
+// the "Bound" state (bound but never listening — invisible in netstat, but
+// Deno.serve still fails with AddrInUse). Bind on 0.0.0.0 exactly like
+// Deno.serve({port}) does, so the test matches reality.
+function portBindable(port) {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once('error', () => resolve(false));
+    srv.once('listening', () => { try { srv.close(() => resolve(true)); } catch { resolve(true); } });
+    srv.listen(port, '0.0.0.0');
+  });
+}
+
 // Kill and remove a pooled process
 function killPoolEntry(name) {
   const entry = denoPool.get(name);
@@ -311,8 +324,15 @@ async function ensureFunctionProcess(name, funcFile, functionsDir, denoPath) {
   // A port that is already taken belongs to somebody else's function. Step
   // past it rather than serve two functions from one process. Deno refuses a
   // port of 65536 or above, so the walk stops there too.
+  //
+  // Use a real bind test, not a connect test: a socket stuck in the "Bound"
+  // state (bound but never listening — 2026-11-24: proxy-filter.js wedged an
+  // upstream connect squatting on 64516) never answers connect(), so
+  // portInUse() reports it free, but Deno.serve() then fails with AddrInUse
+  // and the function can NEVER start (opportunity-scanner hard-down: every
+  // cron run 60s timeout → 502, 5,252 respawn attempts logged).
   let port = functionPort(name);
-  for (let i = 0; i < 50 && port < 65535 && await portInUse(port); i++) port++;
+  for (let i = 0; i < 50 && port < 65535 && !(await portBindable(port)); i++) port++;
   const src = readFileSync(funcFile, 'utf8');
   const extracted = extractServeHandler(src);
   if (!extracted) {
