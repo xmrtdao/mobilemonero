@@ -46,6 +46,9 @@ export const TRUST_LEVELS = {
 export const CORE_AGENTS = new Set(['vex', 'hermes', 'eliza', 'eliza-cloud', 'alice',
   'trib', 'arch', 'builder', 'sovereign', 'trustgraph', 'dao', 'global-communicator',
   'ai-chat-local-context', 'anya-sharma', 'cron', 'jobby', 'jobby-mcjobberson', 'jobby-001',
+  // Suite executives (edge functions) — core agents with native tool calling
+  'ai-chat', 'vercel-ai-chat', 'deepseek-chat', 'gemini-chat', 'openai-chat', 'coo-chat',
+  'omar-al-farsi', 'bella-rodriguez', 'klaus-richter', 'akari-tanaka',
   // Fleet chat aliases (same agents, different name format)
   // 'eliza-dev' is the daemon renamed from 'alice-daemon' (2026-11-23); the
   // legacy id stays so in-flight credentials and messages don't break.
